@@ -28,11 +28,14 @@ final class FakeHTTPClient: SentalongHTTPClient {
         result = .failure(URLError(.notConnectedToInternet))
     }
 
+    private func record(_ request: Request) {
+        lock.lock(); defer { lock.unlock() }
+        _requests.append(request)
+    }
+
     func post(_ url: URL, jsonBody: Data) async throws -> Data {
         let body = (try? JSONSerialization.jsonObject(with: jsonBody) as? [String: Any]) ?? [:]
-        lock.lock()
-        _requests.append(Request(url: url, body: body))
-        lock.unlock()
+        record(Request(url: url, body: body))
         return try result.get()
     }
 }

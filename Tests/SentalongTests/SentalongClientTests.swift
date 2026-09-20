@@ -54,14 +54,14 @@ final class SentalongClientTests: XCTestCase {
         XCTAssertNil(storage.string(forKey: "sentalong.cid"))
     }
 
-    func testTestValueShortCircuits() async {
+    func testTestValueVerifiesWithoutPersistence() async {
         let (client, http, storage) = makeClient()
         http.respond(with: #"{"ok":true,"cid":"clk_should_not_happen","cookieDays":30}"#)
 
         let cid = await client.handleURL(URL(string: "https://merchant.example.com/?via=test")!)
 
         XCTAssertNil(cid)
-        XCTAssertTrue(http.requests.isEmpty, "test clicks must not be sent")
+        XCTAssertEqual(http.requests.count, 1, "test clicks verify installation")
         XCTAssertNil(storage.string(forKey: "sentalong.cid"), "test clicks must not be persisted")
     }
 
@@ -111,6 +111,7 @@ final class SentalongClientTests: XCTestCase {
     func testIdentifyWithStoredCid() async {
         let (client, http, storage) = makeClient()
         storage.set("clk_abc", forKey: "sentalong.cid")
+        storage.set("2099-01-01T00:00:00Z", forKey: "sentalong.cid_expires_at")
         http.respond(with: #"{"ok":true,"referralId":"ref_42"}"#)
 
         let referralId = await client.identify(email: "user@example.com", externalId: "user_123")
@@ -128,6 +129,7 @@ final class SentalongClientTests: XCTestCase {
     func testIdentifyOmitsExternalIdWhenNil() async {
         let (client, http, storage) = makeClient()
         storage.set("clk_abc", forKey: "sentalong.cid")
+        storage.set("2099-01-01T00:00:00Z", forKey: "sentalong.cid_expires_at")
         http.respond(with: #"{"ok":true,"referralId":"ref_42"}"#)
 
         _ = await client.identify(email: "user@example.com")
@@ -148,6 +150,7 @@ final class SentalongClientTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_770_000_000)
         let (client, http, storage) = makeClient(now: now)
         storage.set("clk_old", forKey: "sentalong.cid")
+        storage.set("2099-01-01T00:00:00Z", forKey: "sentalong.cid_expires_at")
         let formatter = ISO8601DateFormatter()
         storage.set(
             formatter.string(from: now.addingTimeInterval(-60)),
@@ -165,6 +168,7 @@ final class SentalongClientTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_770_000_000)
         let (client, http, storage) = makeClient(now: now)
         storage.set("clk_live", forKey: "sentalong.cid")
+        storage.set("2099-01-01T00:00:00Z", forKey: "sentalong.cid_expires_at")
         storage.set(
             ISO8601DateFormatter().string(from: now.addingTimeInterval(60)),
             forKey: "sentalong.cid_expires_at")
@@ -178,6 +182,7 @@ final class SentalongClientTests: XCTestCase {
     func testIdentifyNetworkErrorReturnsNil() async {
         let (client, http, storage) = makeClient()
         storage.set("clk_abc", forKey: "sentalong.cid")
+        storage.set("2099-01-01T00:00:00Z", forKey: "sentalong.cid_expires_at")
         http.failWithNetworkError()
 
         let referralId = await client.identify(email: "user@example.com")
@@ -190,6 +195,7 @@ final class SentalongClientTests: XCTestCase {
     func testQualifyPostsStageAndReturnsOk() async {
         let (client, http, storage) = makeClient()
         storage.set("clk_abc", forKey: "sentalong.cid")
+        storage.set("2099-01-01T00:00:00Z", forKey: "sentalong.cid_expires_at")
         http.respond(with: #"{"ok":true}"#)
 
         let ok = await client.qualify(stage: .onboarded)
@@ -213,6 +219,7 @@ final class SentalongClientTests: XCTestCase {
     func testQualifyServerNotOkReturnsFalse() async {
         let (client, http, storage) = makeClient()
         storage.set("clk_abc", forKey: "sentalong.cid")
+        storage.set("2099-01-01T00:00:00Z", forKey: "sentalong.cid_expires_at")
         http.respond(with: #"{"ok":false}"#)
 
         let ok = await client.qualify(stage: .demo)
@@ -241,4 +248,30 @@ final class SentalongClientTests: XCTestCase {
         let ok = await Sentalong.qualify(.signup)
         XCTAssertTrue(ok)
     }
+    func testFirstClickRetainsOriginalAndLastClickReplacesIt() async {
+        let (client, http, storage) = makeClient()
+        http.respond(with: #"{"ok":true,"cid":"first","cookieDays":7,"attribution":"first_click"}"#)
+        _ = await client.handleURL(URL(string: "myapp://open?via=a")!)
+        let expiry = storage.string(forKey: "sentalong.cid_expires_at")
+        http.respond(with: #"{"ok":true,"cid":"second","cookieDays":30,"attribution":"first_click"}"#)
+        let retained = await client.handleURL(URL(string: "myapp://open?via=b")!)
+        XCTAssertEqual(retained, "first")
+        XCTAssertEqual(storage.string(forKey: "sentalong.cid_expires_at"), expiry)
+        http.respond(with: #"{"ok":true,"cid":"second","cookieDays":30,"attribution":"last_click"}"#)
+        let replaced = await client.handleURL(URL(string: "myapp://open?via=b")!)
+        XCTAssertEqual(replaced, "second")
+    }
+
+    func testInvalidOrMissingExpiryClearsAttributionWithoutSending() async {
+        for expiry in [nil, "not-a-date", "2020-01-01T00:00:00Z"] as [String?] {
+            let (client, http, storage) = makeClient()
+            storage.set("old", forKey: "sentalong.cid")
+            if let expiry = expiry { storage.set(expiry, forKey: "sentalong.cid_expires_at") }
+            let result = await client.identify(email: "qa@example.test")
+            XCTAssertNil(result)
+            XCTAssertTrue(http.requests.isEmpty)
+            XCTAssertNil(storage.string(forKey: "sentalong.cid"))
+        }
+    }
+
 }

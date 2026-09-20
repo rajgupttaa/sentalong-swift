@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = "Sentalong"
-  s.version          = "0.1.0"
+  s.version          = "0.1.1"
   s.summary          = "Affiliate click tracking and referral attribution for Sentalong programs."
   s.description      = <<-DESC
     Thin client over Sentalong's tracking API: capture partner clicks from

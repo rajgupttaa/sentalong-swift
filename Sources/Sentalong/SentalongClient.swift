@@ -9,6 +9,7 @@ final class SentalongClient {
         let urlParam: String
     }
 
+    private let captureQueue = CaptureQueue()
     private let lock = NSLock()
     private var _config: Config?
 
@@ -56,6 +57,10 @@ final class SentalongClient {
     /// returned cid. Never throws; any failure returns `nil`.
     @discardableResult
     func handleURL(_ url: URL) async -> String? {
+        await captureQueue.run { await self.captureURL(url) }
+    }
+
+    private func captureURL(_ url: URL) async -> String? {
         guard let config = config else {
             log("handleURL called before configure — ignoring")
             return nil
@@ -63,13 +68,6 @@ final class SentalongClient {
 
         let params = ClickParams.extract(from: url, urlParam: config.urlParam)
         guard let via = params.via else {
-            return nil
-        }
-
-        // Mirrors t.js: a literal `test` value is a dry-run — nothing is sent
-        // or persisted.
-        if via == "test" {
-            log("test click received")
             return nil
         }
 
@@ -86,13 +84,19 @@ final class SentalongClient {
         }
 
         guard let response = await postJSON(path: "/t/click", body: body),
-              response["ok"] as? Bool == true,
-              let cid = response["cid"] as? String
+              response["ok"] as? Bool == true
         else {
             return nil
         }
 
-        let cookieDays = (response["cookieDays"] as? NSNumber)?.doubleValue ?? 30
+        if via == "test" {
+            log("test click received")
+            return nil
+        }
+        guard let cid = response["cid"] as? String, !cid.isEmpty else { return nil }
+        if response["attribution"] as? String == "first_click", let original = storedCid() { return original }
+        let rawDays = (response["cookieDays"] as? NSNumber)?.doubleValue ?? 30
+        let cookieDays = rawDays.isFinite && rawDays > 0 ? rawDays : 30
         let expiresAt = now().addingTimeInterval(cookieDays * 86_400)
         storage.set(cid, forKey: StorageKey.cid)
         storage.set(Self.isoFormatter.string(from: expiresAt), forKey: StorageKey.cidExpiresAt)
@@ -135,9 +139,10 @@ final class SentalongClient {
     /// Returns the stored cid, discarding (and clearing) it when expired.
     func storedCid() -> String? {
         guard let cid = storage.string(forKey: StorageKey.cid) else { return nil }
-        if let iso = storage.string(forKey: StorageKey.cidExpiresAt),
-           let expiresAt = Self.isoFormatter.date(from: iso),
-           expiresAt <= now() {
+        guard !cid.isEmpty,
+              let iso = storage.string(forKey: StorageKey.cidExpiresAt),
+              let expiresAt = Self.isoFormatter.date(from: iso),
+              expiresAt > now() else {
             storage.removeValue(forKey: StorageKey.cid)
             storage.removeValue(forKey: StorageKey.cidExpiresAt)
             return nil
@@ -165,5 +170,18 @@ final class SentalongClient {
 
     private func log(_ message: String) {
         print("Sentalong: \(message)")
+    }
+}
+
+
+/// Serialize complete captures, including network and persistence, without
+/// holding a thread lock across suspension points.
+private actor CaptureQueue {
+    private var pending: Task<String?, Never>?
+    func run(_ operation: @escaping () async -> String?) async -> String? {
+        let previous = pending
+        let task = Task { _ = await previous?.value; return await operation() }
+        pending = task
+        return await task.value
     }
 }

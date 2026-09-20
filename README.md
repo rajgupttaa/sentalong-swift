@@ -1,7 +1,7 @@
 # Sentalong Swift SDK
 
 Referral and affiliate tracking for iOS/macOS apps — a thin client over
-Sentalong's public tracking API. Version **0.1.0**, MIT licensed.
+Sentalong's public tracking API. Version **0.1.1**, MIT licensed.
 
 Zero dependencies: `URLSession` for HTTP, `UserDefaults` for storage. The SDK
 never generates PII — it sends only what your app passes in. No analytics, no
@@ -14,7 +14,7 @@ or add it to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/sentalong/sentalong-swift", from: "0.1.0")
+    .package(url: "https://github.com/rajgupttaa/sentalong-swift", from: "0.1.1")
 ]
 ```
 
@@ -47,7 +47,7 @@ program's attribution window expires.
 
 `handleURL` never throws. If the link has no `via` parameter, the network is
 down, or the server declines the click, it simply returns `nil`. A literal
-`via=test` value is a dry run: nothing is sent or stored.
+`via=test` value is a dry run: the server receives a verification ping and no attribution is stored.
 
 **SwiftUI**
 
